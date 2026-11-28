@@ -381,17 +381,16 @@ run. Its private key is PKCS#1 as downloaded; the Worker needs PKCS#8
 (`openssl pkcs8 -topk8 -nocrypt -in app.pem`).
 
 **Deploy.** A merge to `main` deploys the Worker. The "Deploy" workflow
-(`.github/workflows/deploy.yml`) runs the type check and the tests, then `scripts/deploy.sh`. The script
-labels the version with the commit and the `PUBLISH_MODE`, and the job summary names the version.
-The workflow runs in the `production` environment, which allows deployments from `main` only. That
-environment holds `CLOUDFLARE_DEPLOY_API_TOKEN`, a token with the Workers Scripts Write permission.
-The infrastructure repository creates it, rotates it and pushes it there. To deploy `main` again,
-run the workflow from the Actions tab. To deploy without the workflow, run the script from a clean
-checkout of `main`:
-
-```bash
-NODE_SHIMS_MODE=local scripts/deploy.sh --profile centrifuge-prod
-```
+(`.github/workflows/deploy.yml`) runs the type check and the tests, then `scripts/deploy.sh`, which
+uploads a version and deploys it to 100% with `wrangler versions`. The script labels the version with
+the commit and the `PUBLISH_MODE`, and the job summary names the version. The workflow runs in the
+`production` environment, which allows deployments from `main` only. That environment holds
+`CLOUDFLARE_DEPLOY_API_TOKEN`, a token with Workers edit rights on this Worker only (plus account
+Workers Scripts read). The infrastructure repository creates it, rotates it and pushes it there.
+`wrangler versions` does not apply the cron, the Workflow, Durable Object migrations, workers.dev,
+preview URLs or routes, so a commit that changes one of them fails the workflow, and an operator
+deploys it with `scripts/deploy.sh --full`. See [Deploys](docs/operations.md#deploys). To deploy `main`
+again, run the workflow from the Actions tab.
 
 **Secrets.** From the "protocol-registry Worker" 1Password Environment, with op 2.41.0 or later.
 `REGISTRY_OP_ENVIRONMENT` holds the Environment's ID (in the 1Password app: Developer > View

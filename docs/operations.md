@@ -17,6 +17,7 @@ section describes the setup: the App, the secrets and the deploys.
 - [Checking the publishing credentials](#checking-the-publishing-credentials)
 - [The layer cache](#the-layer-cache)
 - [From protocol's scripts](#from-protocols-scripts)
+- [Deploys](#deploys)
 
 ## Previews and publishes
 
@@ -374,3 +375,37 @@ The Worker also caches protocol's `env/` by commit, at `snapshots/<sha>.json` in
 [pi-walk-chain]: https://github.com/centrifuge/protocol-internal/blob/13c52d77577381f5c2d5b8191b024f4492f7a415/script/registry/walk-registry-chain.js
 [pi-validate-api-keys]: https://github.com/centrifuge/protocol-internal/blob/13c52d77577381f5c2d5b8191b024f4492f7a415/script/registry/validate-api-keys.js
 [pi-detect-changed]: https://github.com/centrifuge/protocol-internal/blob/13c52d77577381f5c2d5b8191b024f4492f7a415/.github/ci-scripts/detect-changed-environments.js
+
+## Deploys
+
+A merge to `main` deploys the Worker from CI with `wrangler versions upload` and `wrangler versions
+deploy <id>@100%` (`scripts/deploy.sh`). CI's token has Workers edit rights on this Worker only, and
+those two commands never call the account's Workflows API. They also do not apply these
+`wrangler.jsonc` settings: `triggers`, `workflows`, `migrations`, `workers_dev`, `preview_urls` and
+`routes`. A Workflow's instances run the code of the Worker's active deployment, so a version deploy
+changes what `RegistryRun` runs without registering the Workflow again.
+
+Before it deploys, the workflow compares those settings with the commit of the live deployment, which
+the live version's tag names (`scripts/check-deploy-config.ts`). `vars` are not compared:
+`SOURCE_BRANCH` and `PUBLISH_MODE` change at every release, and a version carries its vars. When one of
+the settings changed, or the live version has no tag that names a commit, the workflow fails and names
+the setting. An operator then deploys that commit with a full `wrangler deploy`, using the operator's
+account-wide token (Workers Scripts Write), from a clean checkout of `main`:
+
+```bash
+NODE_SHIMS_MODE=local scripts/deploy.sh --full --profile centrifuge-prod
+```
+
+The next push deploys from CI again, since the live commit then has the new settings. Without
+`--full`, the script runs the same check and the same `wrangler versions` deploy as CI, with the
+profile's credentials:
+
+```bash
+NODE_SHIMS_MODE=local scripts/deploy.sh --profile centrifuge-prod
+```
+
+To see what is live, and the tag that names its commit:
+
+```bash
+NODE_SHIMS_MODE=local pnpm exec wrangler deployments status --profile centrifuge-prod
+```
