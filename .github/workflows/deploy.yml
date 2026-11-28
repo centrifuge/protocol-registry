@@ -6,9 +6,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# A deploy is never cancelled: a cancelled one can leave the new version live without its cron or
-# Workflow settings. A newer push waits for the running deploy, and replaces a run that has not
-# started yet.
+# A deploy is never cancelled: a cancelled one can leave a version uploaded and not deployed. A newer
+# push waits for the running deploy, and replaces a run that has not started yet.
+#
+# CI deploys with `wrangler versions upload` and `versions deploy` (scripts/deploy.sh), so its token
+# needs edit rights on this Worker only. Those commands do not apply the cron, the Workflow
+# registration, Durable Object migrations, workers.dev, preview URLs or routes: a commit that changes
+# one of them fails the check below, and an operator deploys it with `scripts/deploy.sh --full`
+# (docs/operations.md, Deploys).
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -22,7 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The environment allows deployments from main only. It holds CLOUDFLARE_DEPLOY_API_TOKEN, which
-    # the infrastructure repository manages.
+    # the infrastructure repository manages: Workers edit rights on this Worker, and account Workers
+    # Scripts read for the workers.dev subdomain lookup.
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,29 +58,40 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+      - name: Check the token
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_API_TOKEN }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ]; then
+            echo "::error::The production environment has no CLOUDFLARE_DEPLOY_API_TOKEN secret."
+            exit 1
+          fi
+
+      # Compares wrangler.jsonc with the live deployment's commit (its version tag). vars may change.
+      - name: Check wrangler.jsonc needs no full deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_API_TOKEN }}
+        run: node scripts/check-deploy-config.ts
+
       - name: Deploy
         id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_API_TOKEN }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.json
-        run: |
-          set -euo pipefail
-          if [ -z "${CLOUDFLARE_API_TOKEN}" ]; then
-            echo "::error::The production environment has no CLOUDFLARE_DEPLOY_API_TOKEN secret."
-            exit 1
-          fi
-          scripts/deploy.sh
+        run: scripts/deploy.sh
 
       - name: Name the deployed version
         env:
           SHA: ${{ steps.deploy.outputs.sha }}
           MODE: ${{ steps.deploy.outputs.mode }}
+          VERSION: ${{ steps.deploy.outputs.version }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.json
         run: |
           set -euo pipefail
-          VERSION=$(jq -rs 'map(select(.type == "deploy")) | last | .version_id // "not reported"' "${WRANGLER_OUTPUT_FILE_PATH}")
+          # wrangler writes version_traffic as {} (a Map), so the version ID comes from the upload
+          DEPLOYMENT=$(jq -rs 'map(select(.type == "version-deploy")) | last | .deployment_id // "not reported"' "${WRANGLER_OUTPUT_FILE_PATH}")
           {
-            echo "### centrifuge-protocol-registry version \`${VERSION}\` is live"
+            echo "### centrifuge-protocol-registry version \`${VERSION}\` is live at 100% (deployment \`${DEPLOYMENT}\`)"
             echo "Commit [\`${SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}), PUBLISH_MODE \`${MODE}\`."
             echo "The version's tag is \`${SHA}\`. Its message names the commit and the mode."
           } >> "$GITHUB_STEP_SUMMARY"
